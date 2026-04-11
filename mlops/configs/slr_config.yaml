@@ -1,0 +1,48 @@
+# mlops/configs/slr_config.yaml
+# Synaptix-Kinesis — SLR Training Configuration
+
+experiment_name: "synaptix-kinesis-slr"
+
+# ── Data ─────────────────────────────────────────────────────
+data_dir: "data/processed/include"   # change to wlasl for ASL
+max_seq_len: 120                      # frames per video
+top_k_classes: 100                    # null = use all classes (use 100 for fast Colab training)
+num_workers: 2
+
+# ── Model ─────────────────────────────────────────────────────
+architecture: "transformer"           # transformer | lstm
+n_keypoints: 543
+n_coords: 3                           # xyz
+
+# Transformer hyperparams (ignored if architecture=lstm)
+d_model: 256
+n_heads: 8
+n_layers: 4
+dim_ff: 512
+dropout: 0.1
+
+# LSTM hyperparams (ignored if architecture=transformer)
+hidden_size: 256
+
+# ── Training ──────────────────────────────────────────────────
+epochs: 80
+batch_size: 32
+lr: 3.0e-4
+weight_decay: 0.01
+label_smoothing: 0.1
+warmup_epochs: 5
+patience: 15                          # early stopping patience
+
+# ── Colab recommended settings ────────────────────────────────
+# For Colab T4 GPU:
+#   batch_size: 32
+#   d_model: 256
+#   n_layers: 4
+#   epochs: 80
+#
+# For Colab free tier (CPU):
+#   architecture: lstm
+#   batch_size: 16
+#   hidden_size: 128
+#   epochs: 30
+#   top_k_classes: 50

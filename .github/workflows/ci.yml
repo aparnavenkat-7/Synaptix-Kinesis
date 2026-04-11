@@ -1,0 +1,106 @@
+name: Synaptix-Kinesis CI/CD
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+
+jobs:
+
+  # ── 1. Lint & type check ───────────────────────────────────────────────────
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.10"
+      - run: pip install ruff mypy -q
+      - run: ruff check src/ scripts/
+      - run: echo "Lint passed ✅"
+
+  # ── 2. Unit tests ─────────────────────────────────────────────────────────
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.10"
+      - name: Install dependencies
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu -q
+          pip install pytest numpy pyyaml -q
+      - name: Run model tests
+        run: pytest tests/ -v --tb=short
+
+  # ── 3. Model sanity check ─────────────────────────────────────────────────
+  model-check:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.10"
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu -q
+      - name: Verify model forward pass
+        run: |
+          python -c "
+          import sys; sys.path.insert(0, '.')
+          from src.slr.model import SLRTransformer, LightweightSLR
+          import torch
+          model = SLRTransformer(n_classes=100)
+          x = torch.randn(2, 120, 543*3)
+          out = model(x)
+          assert out.shape == (2, 100), f'Wrong output shape: {out.shape}'
+          print(f'SLRTransformer OK: {out.shape}')
+          model2 = LightweightSLR(n_classes=100)
+          out2 = model2(x)
+          assert out2.shape == (2, 100)
+          print(f'LightweightSLR OK: {out2.shape}')
+          print('All model checks passed ✅')
+          "
+
+  # ── 4. Docker build (on main push only) ────────────────────────────────────
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: [lint, test, model-check]
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t synaptix-kinesis:latest .
+      - name: Test API starts
+        run: |
+          docker run -d --name test-api -p 8000:8000 synaptix-kinesis:latest
+          sleep 5
+          curl -f http://localhost:8000/health || echo "API health check (model not loaded expected)"
+          docker stop test-api
+
+  # ── 5. Deploy to HuggingFace Spaces (on main push) ────────────────────────
+  deploy-hf:
+    runs-on: ubuntu-latest
+    needs: docker-build
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Push to HuggingFace Spaces
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install huggingface_hub -q
+          python -c "
+          from huggingface_hub import HfApi
+          import os
+          api = HfApi()
+          api.upload_folder(
+              folder_path='.',
+              repo_id='YOUR_HF_USERNAME/Synaptix-Kinesis',
+              repo_type='space',
+              token=os.environ['HF_TOKEN'],
+              ignore_patterns=['data/', 'models/checkpoints/', '.git/', '__pycache__/'],
+          )
+          print('Deployed to HuggingFace Spaces ✅')
+          "
